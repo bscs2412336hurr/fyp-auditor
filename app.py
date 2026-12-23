@@ -257,13 +257,69 @@ with st.sidebar:
 if not active_chat["messages"]:
     st.markdown(
         """
-        <div class="hero-wrap">
-            <div class="hero-title">Ready to audit a codebase?</div>
-            <div class="hero-sub">Drop a public GitHub repo URL, a .zip project, or source files below to detect bugs, security risks, and generate viva questions.</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+        <style>
+    .stApp {
+        background:
+            radial-gradient(ellipse 75% 45% at 50% 100%, rgba(124, 58, 237, 0.34), rgba(59, 130, 246, 0.14) 48%, transparent 75%),
+            radial-gradient(circle at 18% 88%, rgba(217, 70, 239, 0.18), transparent 35%),
+            radial-gradient(circle at 82% 88%, rgba(99, 102, 241, 0.22), transparent 38%),
+            #050508;
+        color: #f5f5f7;
+    }
+    [data-testid="stSidebar"] {
+        background: rgba(10, 10, 16, 0.92);
+        border-right: 1px solid rgba(168, 85, 247, 0.18);
+    }
+    [data-testid="stBottom"] > div {
+        background: transparent;
+    }
+    .block-container {
+        padding-top: 2.2rem;
+        max-width: 940px;
+        position: relative;
+        z-index: 1;
+    }
+    .hero-wrap {
+        text-align: center;
+        padding: 3.2rem 1rem 1.4rem 1rem;
+    }
+    .hero-title {
+        font-size: 2.6rem;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        background: linear-gradient(90deg, #e879f9 0%, #a855f7 48%, #60a5fa 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        margin-bottom: 0.55rem;
+    }
+    .hero-sub {
+        color: #b8b8c7;
+        font-size: 1.02rem;
+        max-width: 640px;
+        margin: 0 auto 1.6rem auto;
+        line-height: 1.55;
+    }
+    /* Turn the 3 preset buttons into sleek Serendale-style pills instead of boxes */
+    div[data-testid="stHorizontalBlock"] button {
+        background: rgba(18, 16, 30, 0.72) !important;
+        border: 1px solid rgba(192, 132, 252, 0.35) !important;
+        border-radius: 999px !important;
+        color: #f3e8ff !important;
+        backdrop-filter: blur(10px);
+        transition: all 0.18s ease;
+    }
+    div[data-testid="stHorizontalBlock"] button:hover {
+        border-color: #e879f9 !important;
+        box-shadow: 0 0 18px rgba(168, 85, 247, 0.35);
+    }
+    div[data-testid="stSidebar"] button {
+        text-align: left;
+        border-radius: 12px !important;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
     c1, c2, c3 = st.columns(3)
     with c1:
         if st.button("🔎 Test `psf/requests`", use_container_width=True):
