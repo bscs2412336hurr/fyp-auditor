@@ -1,0 +1,13 @@
+# Generated scan outputs
+*.json
+*.html
+
+# Local test fixtures and downloaded sample repos
+test_repo/
+samples/
+
+# Python caches / virtual envs
+__pycache__/
+*.py[cod]
+.venv/
+venv/
