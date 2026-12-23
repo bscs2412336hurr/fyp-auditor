@@ -320,7 +320,24 @@ if not active_chat["messages"]:
     """,
     unsafe_allow_html=True,
 )
-    c1, c2, c3 = st.columns(3)
+    c1, c2, c3 st.markdown(
+        """
+        <div style="margin-top: 2.2rem; opacity: 0.85; pointer-events: none;">
+            <svg viewBox="0 0 1200 180" width="100%" height="120" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                    <linearGradient id="serendaleGlow" x1="0%" y1="0%" x2="100%" y2="0%">
+                        <stop offset="0%" stop-color="#ec4899" stop-opacity="0.55"/>
+                        <stop offset="50%" stop-color="#8b5cf6" stop-opacity="0.75"/>
+                        <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.55"/>
+                    </linearGradient>
+                </defs>
+                <path d="M0,130 C220,55 380,175 600,105 C820,35 980,155 1200,85 L1200,180 L0,180 Z" fill="url(#serendaleGlow)" opacity="0.22"/>
+                <path d="M0,130 C220,55 380,175 600,105 C820,35 980,155 1200,85" fill="none" stroke="url(#serendaleGlow)" stroke-width="2.5"/>
+            </svg>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )= st.columns(3)
     with c1:
         if st.button("🔎 Test `psf/requests`", use_container_width=True):
             st.session_state.pending_prompt = "https://github.com/psf/requests"
