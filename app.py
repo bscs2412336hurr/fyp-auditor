@@ -320,7 +320,21 @@ if not active_chat["messages"]:
     """,
     unsafe_allow_html=True,
 )
-    c1, c2, c3 st.markdown(
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        if st.button("🔎 Test `psf/requests`", use_container_width=True):
+            st.session_state.pending_prompt = "https://github.com/psf/requests"
+            st.rerun()
+    with c2:
+        if st.button("🛡️ Test `python-vuln-scanner`", use_container_width=True):
+            st.session_state.pending_prompt = "https://github.com/mdfadhih/python-vuln-scanner"
+            st.rerun()
+    with c3:
+        if st.button("🧪 Test `fyp-auditor` itself", use_container_width=True):
+            st.session_state.pending_prompt = "https://github.com/bscs2412336hurr/fyp-auditor"
+            st.rerun()
+
+    st.markdown(
         """
         <div style="margin-top: 2.2rem; opacity: 0.85; pointer-events: none;">
             <svg viewBox="0 0 1200 180" width="100%" height="120" xmlns="http://www.w3.org/2000/svg">
@@ -337,19 +351,7 @@ if not active_chat["messages"]:
         </div>
         """,
         unsafe_allow_html=True,
-    )= st.columns(3)
-    with c1:
-        if st.button("🔎 Test `psf/requests`", use_container_width=True):
-            st.session_state.pending_prompt = "https://github.com/psf/requests"
-            st.rerun()
-    with c2:
-        if st.button("🛡️ Test `python-vuln-scanner`", use_container_width=True):
-            st.session_state.pending_prompt = "https://github.com/mdfadhih/python-vuln-scanner"
-            st.rerun()
-    with c3:
-        if st.button("🧪 Test `fyp-auditor` itself", use_container_width=True):
-            st.session_state.pending_prompt = "https://github.com/bscs2412336hurr/fyp-auditor"
-            st.rerun()
+    )
 else:
     for i, msg in enumerate(active_chat["messages"]):
         with st.chat_message(msg["role"]):
