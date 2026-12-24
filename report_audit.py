@@ -108,38 +108,58 @@ def extract_report_text(path: Path) -> tuple[str, str]:
     return "", "unsupported_format"
 
 
-def _collect_code_corpus(root: Path, max_files: int = 400, max_bytes: int = 2_000_000) -> tuple[set[str], str]:
+def _collect_code_files(root: Path, max_files: int = 400, max_bytes: int = 2_000_000) -> list[tuple[str, str]]:
     skip_dirs = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
     exts = {
         ".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".php", ".cs",
         ".sql", ".yml", ".yaml", ".json", ".toml",
     }
-    names: set[str] = set()
-    parts: list[str] = []
+    files: list[tuple[str, str]] = []
     used = 0
-    count = 0
 
     for p in root.rglob("*"):
         if not p.is_file() or (set(p.parts) & skip_dirs):
             continue
+        rel = p.relative_to(root).as_posix()
         lower_name = p.name.lower()
-        names.add(lower_name)
         if p.suffix.lower() not in exts and lower_name not in {"dockerfile"}:
             continue
-        count += 1
-        if count > max_files:
+        if len(files) >= max_files:
             break
         try:
             data = p.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        snippet = data[:4000]
+        snippet = data[:12000]
         used += len(snippet)
-        parts.append(f"\n--- {p.name} ---\n{snippet}")
+        files.append((rel, snippet))
         if used >= max_bytes:
             break
 
-    return names, "\n".join(parts)
+    return files
+
+
+def _find_evidence(rule: dict[str, Any], files: list[tuple[str, str]]) -> list[dict[str, Any]]:
+    evidence: list[dict[str, Any]] = []
+    target_files = {f.lower() for f in rule.get("code_files", set())}
+    prefixes = tuple(p.lower() for p in rule.get("code_files_prefix", ()))
+    suffixes = tuple(s.lower() for s in rule.get("code_files_suffix", ()))
+    patterns = [re.compile(pat, re.I) for pat in rule.get("code_patterns", [])]
+
+    for rel, content in files:
+        base = Path(rel).name.lower()
+        if base in target_files or base.startswith(prefixes) or base.endswith(suffixes):
+            evidence.append({"file": rel, "line": 1, "match": base})
+            if len(evidence) >= 3:
+                return evidence
+
+        for line_no, line in enumerate(content.splitlines(), 1):
+            if any(rx.search(line) for rx in patterns):
+                evidence.append({"file": rel, "line": line_no, "match": line.strip()[:120]})
+                if len(evidence) >= 3:
+                    return evidence
+
+    return evidence
 
 
 def audit_report_against_code(report_path: Path, code_root: Path) -> dict[str, Any]:
@@ -149,34 +169,29 @@ def audit_report_against_code(report_path: Path, code_root: Path) -> dict[str, A
             "report_file": report_path.name,
             "mode": mode,
             "matched_claims": [],
+            "evidence": [],
             "mismatches": [],
             "viva_questions": [],
             "warning": f"Could not extract text from `{report_path.name}` ({mode}). Upload `.md`/`.txt` or export DOCX as text.",
         }
 
-    lower_text = text.lower()
-    file_names, corpus = _collect_code_corpus(code_root)
-
+    files = _collect_code_files(code_root)
     matched: list[str] = []
+    evidence: list[dict[str, Any]] = []
     mismatches: list[dict[str, str]] = []
     viva: list[dict[str, str]] = []
 
     for rule in CLAIM_RULES:
-        claimed = any(re.search(pat, lower_text, re.I) for pat in rule["report_patterns"])
+        claimed = any(re.search(pat, text, re.I) for pat in rule["report_patterns"])
         if not claimed:
             continue
         matched.append(rule["claim"])
 
-        file_hit = any(fn in file_names for fn in rule.get("code_files", set()))
-        prefix_hit = any(
-            fn.startswith(pref) for pref in rule.get("code_files_prefix", ()) for fn in file_names
-        )
-        suffix_hit = any(
-            fn.endswith(suf) for suf in rule.get("code_files_suffix", ()) for fn in file_names
-        )
-        code_hit = any(re.search(pat, corpus, re.I) for pat in rule.get("code_patterns", []))
-
-        if not (file_hit or prefix_hit or suffix_hit or code_hit):
+        hits = _find_evidence(rule, files)
+        if hits:
+            for hit in hits:
+                evidence.append({"claim": rule["claim"], **hit})
+        else:
             mismatches.append(
                 {
                     "id": rule["id"],
@@ -190,6 +205,7 @@ def audit_report_against_code(report_path: Path, code_root: Path) -> dict[str, A
         "report_file": report_path.name,
         "mode": mode,
         "matched_claims": matched,
+        "evidence": evidence,
         "mismatches": mismatches,
         "viva_questions": viva,
         "warning": None,
