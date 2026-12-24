@@ -166,6 +166,23 @@ def derive_title(text: str, files) -> str:
     return (text[:24] + "…") if len(text) > 24 else (text or "Audit")
 
 
+REPORT_SECTIONS = (
+    ("Abstract / Introduction", r"(?im)^#+\s*(abstract|introduction)\b|\babstract\b"),
+    ("System Architecture", r"(?im)^#+\s*(system\s+)?architecture\b|\barchitecture\b"),
+    ("Implementation", r"(?im)^#+\s*(implementation|methodology)\b|\bimplementation\b"),
+    ("Testing / Evaluation", r"(?im)^#+\s*(testing|evaluation|results)\b|\btest(ing|s)?\b"),
+    ("Limitations / Security", r"(?im)^#+\s*(limitations?|security|risks?)\b|\blimitations?\b"),
+    ("Deployment", r"(?im)^#+\s*(deployment|setup)\b|\bdeployment\b"),
+)
+
+
+def _missing_report_sections(report_path: Path) -> list[str]:
+    text, mode = report_audit.extract_report_text(report_path)
+    if not text or mode.endswith("_error") or mode == "unsupported_format":
+        return []
+    return [label for label, pattern in REPORT_SECTIONS if not re.search(pattern, text)]
+
+
 def run_audit(chat: dict, user_text: str, uploaded_files, skip_tests: bool):
     try:
         uploaded_files = list(uploaded_files or [])
@@ -227,14 +244,25 @@ def run_audit(chat: dict, user_text: str, uploaded_files, skip_tests: bool):
 
                 if report_path and report_path.exists():
                     ra = report_audit.audit_report_against_code(report_path, target)
+                    missing_sections = _missing_report_sections(report_path)
                     extra = [f"\n\n#### Report vs. Code Check (`{ra['report_file']}`)"]
                     if ra.get("warning"):
                         extra.append(f"- ⚠️ {ra['warning']}")
                     else:
                         extra.append(f"- **Claims detected:** {', '.join(ra['matched_claims']) or 'None'}")
                         extra.append(f"- **Mismatches found:** {len(ra['mismatches'])}")
+                        if ra.get("evidence"):
+                            extra.append("- **Verified evidence:**")
+                            for ev in ra["evidence"]:
+                                extra.append(
+                                    f"  - **{ev['claim']}:** `{ev['file']}:{ev['line']}` (`{ev['match']}`)"
+                                )
                         for m in ra["mismatches"]:
                             extra.append(f"  - **{m['claim']}:** {m['reason']}")
+                        if missing_sections:
+                            extra.append(
+                                f"- **Missing report sections:** {', '.join(missing_sections)}"
+                            )
                         for v in ra["viva_questions"]:
                             extra.append(f"  - *Viva Q:* {v['question']} (Listen for: {v['answer']})")
                     reply += "\n".join(extra)
@@ -261,7 +289,6 @@ def run_audit(chat: dict, user_text: str, uploaded_files, skip_tests: bool):
     finally:
         if "tmp_dir" in locals() and tmp_dir.exists():
             shutil.rmtree(tmp_dir, ignore_errors=True)
-
 
 # --- App Boot ---
 init_state()
