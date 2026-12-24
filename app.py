@@ -226,7 +226,6 @@ def run_audit(chat: dict, user_text: str, uploaded_files, skip_tests: bool):
                 reply = format_report_markdown(findings, summary, source_label)
 
                 if report_path and report_path.exists():
-                    st.caption(f"Report checked: `{report_path.name}`")
                     ra = report_audit.audit_report_against_code(report_path, target)
                     extra = [f"\n\n#### Report vs. Code Check (`{ra['report_file']}`)"]
                     if ra.get("warning"):
@@ -239,8 +238,6 @@ def run_audit(chat: dict, user_text: str, uploaded_files, skip_tests: bool):
                         for v in ra["viva_questions"]:
                             extra.append(f"  - *Viva Q:* {v['question']} (Listen for: {v['answer']})")
                     reply += "\n".join(extra)
-                elif uploaded_files:
-                    st.caption("No report file (`.md`, `.txt`, `.docx`, `.pdf`) detected in upload.")
 
                 html_report = scanner.build_page(findings, summary)
 
@@ -262,7 +259,7 @@ def run_audit(chat: dict, user_text: str, uploaded_files, skip_tests: bool):
             {"role": "assistant", "content": err_msg, "html": None}
         )
     finally:
-        if "tmp_dir" in locals():
+        if "tmp_dir" in locals() and tmp_dir.exists():
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
@@ -323,7 +320,7 @@ with st.sidebar:
                         st.rerun()
 
     st.divider()
-    st.caption("Supports `.py`, `.js`, `.ts`, `.java`, `.php`, `.cs`, `.sql`, `.zip`, and public GitHub URLs.")
+    st.caption("Supports `.py`, `.js`, `.ts`, `.java`, `.php`, `.cs`, `.sql`, `.zip`, `.md`, `.txt`, `.docx`, `.pdf`, and public GitHub URLs.")
 
 # --- Main Area: Entry Page OR Active Chat ---
 if not active_chat["messages"]:
@@ -351,7 +348,7 @@ else:
 
 # Pinned bottom chat input (stays in the same chat until + New Audit is clicked)
 prompt = st.chat_input(
-    "Paste a GitHub URL or attach a .zip / code file...",
+    "Paste a GitHub URL or attach a zip, code, or report (.md/.txt/.docx/.pdf)...",
     accept_file="multiple",
 )
 
