@@ -11,16 +11,31 @@ CLAIM_RULES: list[dict[str, Any]] = [
     {
         "id": "JWT_AUTH",
         "claim": "JWT / token authentication",
-        "report_patterns": [r"\bjwt\b", r"\bjson web token\b", r"\bbearer token\b", r"\boauth\b"],
-        "code_patterns": [r"\bjwt\b", r"\bpyjwt\b", r"\bjsonwebtoken\b", r"\boauth2\b", r"authorization"],
+        "report_patterns": [r"\bjwt\b", r"\bjson web token\b", r"\bbearer token\b", r"\boauth2?\b"],
+        "code_patterns": [
+            r"\bimport\s+jwt\b",
+            r"\bfrom\s+jwt\b",
+            r"\bpyjwt\b",
+            r"\bjsonwebtoken\b",
+            r"\bflask_jwt_extended\b",
+            r"\bjwt\.decode\b",
+            r"\bjwt\.encode\b",
+            r"\boauth2\b",
+        ],
         "question": "Your report mentions JWT/token auth—which module verifies signatures, expiration, and refresh tokens?",
         "answer": "Point to token decoding/verification middleware and confirm error handling on expired/invalid tokens.",
     },
     {
         "id": "POSTGRES_DB",
         "claim": "PostgreSQL database usage",
-        "report_patterns": [r"\bpostgres(?:ql)?\b", r"\bpsycopg\b", r"\basyncpg\b"],
-        "code_patterns": [r"\bpostgres", r"\bpsycopg", r"\basyncpg\b", r"\bDATABASE_URL\b"],
+        "report_patterns": [r"\bpostgres(?:ql)?\b", r"\bpsycopg2?\b", r"\basyncpg\b"],
+        "code_patterns": [
+            r"\bpsycopg2?\b",
+            r"\basyncpg\b",
+            r"\bpostgresql://",
+            r"\bpostgres://",
+            r"\bcreate_engine\(",
+        ],
         "question": "Your report cites PostgreSQL—where are connection pooling, transactions, and rollbacks handled?",
         "answer": "Identify the DB pool/session layer and explain rollback behavior on failed writes.",
     },
@@ -29,32 +44,33 @@ CLAIM_RULES: list[dict[str, Any]] = [
         "claim": "Docker / containerized deployment",
         "report_patterns": [r"\bdocker\b", r"\bcontainer(?:ized|ization)?\b", r"\bdocker-compose\b"],
         "code_files": {"dockerfile", "docker-compose.yml", "docker-compose.yaml"},
-        "code_patterns": [r"\bFROM\s+\w+", r"\bservices:\b"],
+        "code_patterns": [r"(?m)^\s*FROM\s+\w+", r"(?m)^\s*services:\s*$"],
         "question": "Your report describes containerized deployment—how are secrets and non-root users configured?",
         "answer": "Show Dockerfile/compose setup, env injection, and privilege boundaries.",
     },
     {
         "id": "UNIT_TESTS",
         "claim": "Automated unit/integration tests",
-        "report_patterns": [r"\bunit test", r"\bpytest\b", r"\bjest\b", r"\bjunit\b", r"\btest coverage\b"],
+        "report_patterns": [r"\bunit test(?:s|ing)?\b", r"\bpytest\b", r"\bjest\b", r"\bjunit\b", r"\btest coverage\b"],
         "code_files_prefix": ("test_", "spec_"),
-        "code_patterns": [r"\bdef test_", r"\bdescribe\(", r"\bit\(", r"@Test\b"],
+        "code_files_suffix": ("_test.py", ".test.js", ".spec.js", ".test.ts", ".spec.ts"),
+        "code_patterns": [r"(?m)^\s*def\s+test_\w+\(", r"\bdescribe\s*\(", r"\bit\s*\(", r"@Test\b"],
         "question": "Your report claims test coverage—which critical failure paths are actually asserted?",
         "answer": "Name concrete test files and explain what edge cases are still untested.",
     },
     {
         "id": "RATE_LIMIT",
         "claim": "Rate limiting / abuse protection",
-        "report_patterns": [r"\brate limit", r"\bthrottl", r"\bbrute.?force\b"],
-        "code_patterns": [r"rate_limit", r"limiter", r"throttle", r"429"],
+        "report_patterns": [r"\brate limit(?:ing|er)?\b", r"\bthrottl(?:e|ing)\b", r"\bbrute.?force\b"],
+        "code_patterns": [r"\bflask_limiter\b", r"\bslowapi\b", r"\brate_limit\b", r"\blimiter\.", r"\b429\b"],
         "question": "Your report claims rate limiting—is it enforced per IP, per user, or only at a reverse proxy?",
         "answer": "Locate enforcement logic and note bypass risks (e.g., spoofed headers behind proxies).",
     },
     {
         "id": "WEBSOCKETS",
         "claim": "Real-time WebSockets / streaming",
-        "report_patterns": [r"\bwebsocket", r"\bsocket\.io\b", r"\bweb\s?sockets\b", r"\breal-?time\b"],
-        "code_patterns": [r"websocket", r"socket\.io", r"ws://", r"wss://"],
+        "report_patterns": [r"\bwebsocket(?:s)?\b", r"\bsocket\.io\b", r"\breal-?time\b"],
+        "code_patterns": [r"\bwebsocket\b", r"\bsocket\.io\b", r"\bflask_socketio\b", r"\bws://", r"\bwss://"],
         "question": "Your report claims real-time communication—how do you handle reconnects, auth, and backpressure?",
         "answer": "Show socket lifecycle handlers and explain dropped-connection recovery.",
     },
@@ -140,7 +156,6 @@ def audit_report_against_code(report_path: Path, code_root: Path) -> dict[str, A
 
     lower_text = text.lower()
     file_names, corpus = _collect_code_corpus(code_root)
-    lower_corpus = corpus.lower()
 
     matched: list[str] = []
     mismatches: list[dict[str, str]] = []
@@ -156,14 +171,17 @@ def audit_report_against_code(report_path: Path, code_root: Path) -> dict[str, A
         prefix_hit = any(
             fn.startswith(pref) for pref in rule.get("code_files_prefix", ()) for fn in file_names
         )
-        code_hit = any(re.search(pat, lower_corpus, re.I) for pat in rule.get("code_patterns", []))
+        suffix_hit = any(
+            fn.endswith(suf) for suf in rule.get("code_files_suffix", ()) for fn in file_names
+        )
+        code_hit = any(re.search(pat, corpus, re.I) for pat in rule.get("code_patterns", []))
 
-        if not (file_hit or prefix_hit or code_hit):
+        if not (file_hit or prefix_hit or suffix_hit or code_hit):
             mismatches.append(
                 {
                     "id": rule["id"],
                     "claim": rule["claim"],
-                    "reason": "Claimed in report, but no matching files/symbols found in scanned code.",
+                    "reason": "Claimed in report, but no matching files/imports/symbols found in scanned code.",
                 }
             )
             viva.append({"question": rule["question"], "answer": rule["answer"]})
