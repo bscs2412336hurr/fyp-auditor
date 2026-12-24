@@ -45,7 +45,7 @@ CLAIM_RULES: list[dict[str, Any]] = [
     {
         "id": "RATE_LIMIT",
         "claim": "Rate limiting / abuse protection",
-        "report_patterns": [r"\brate limit", r"\bthrottl", r"\b brute.?force\b"],
+        "report_patterns": [r"\brate limit", r"\bthrottl", r"\bbrute.?force\b"],
         "code_patterns": [r"rate_limit", r"limiter", r"throttle", r"429"],
         "question": "Your report claims rate limiting—is it enforced per IP, per user, or only at a reverse proxy?",
         "answer": "Locate enforcement logic and note bypass risks (e.g., spoofed headers behind proxies).",
@@ -80,7 +80,6 @@ def extract_report_text(path: Path) -> tuple[str, str]:
     if suffix == ".pdf":
         try:
             raw = path.read_bytes()
-            # Lightweight fallback without extra heavy deps; returns empty if compressed/scanned.
             chunks = re.findall(rb"\(([^()]{4,200})\)", raw)
             text = " ".join(c.decode("latin-1", errors="ignore") for c in chunks)
             cleaned = re.sub(r"\s+", " ", text).strip()
@@ -95,7 +94,10 @@ def extract_report_text(path: Path) -> tuple[str, str]:
 
 def _collect_code_corpus(root: Path, max_files: int = 400, max_bytes: int = 2_000_000) -> tuple[set[str], str]:
     skip_dirs = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
-    exts = {".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".php", ".cs", ".sql", ".yml", ".yaml", ".json", ".toml"}
+    exts = {
+        ".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".php", ".cs",
+        ".sql", ".yml", ".yaml", ".json", ".toml",
+    }
     names: set[str] = set()
     parts: list[str] = []
     used = 0

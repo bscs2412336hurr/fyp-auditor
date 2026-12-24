@@ -167,26 +167,28 @@ def derive_title(text: str, files) -> str:
 
 
 def run_audit(chat: dict, user_text: str, uploaded_files, skip_tests: bool):
-    label = user_text or ""
-    if uploaded_files:
-        names = ", ".join(f"`{f.name}`" for f in uploaded_files)
-        label = (label + "\n\n" if label else "") + f"Uploaded: {names}"
+    try:
+        uploaded_files = list(uploaded_files or [])
+        if uploaded_files:
+            names = ", ".join(f"`{f.name}`" for f in uploaded_files)
+            chat["title"] = derive_title(user_text, uploaded_files)
+            user_content = f"{user_text}\n\n*Attached:* {names}" if user_text else f"*Attached:* {names}"
+        else:
+            chat["title"] = derive_title(user_text, [])
+            user_content = user_text
 
-    if len(chat["messages"]) == 0:
-        chat["title"] = derive_title(user_text, uploaded_files)
+        chat["messages"].append({"role": "user", "content": user_content, "html": None})
+        with st.chat_message("user"):
+            st.markdown(user_content)
 
-    chat["messages"].append({"role": "user", "content": label, "html": None})
-    with st.chat_message("user"):
-        st.markdown(label)
-
-    with st.chat_message("assistant"):
-        with st.spinner("Scanning codebase..."):
-            tmp_dir = Path(tempfile.mkdtemp(prefix="fyp_audit_"))
-            try:
+        with st.chat_message("assistant"):
+            with st.spinner("Auditing codebase..."):
+                tmp_dir = Path(tempfile.mkdtemp(prefix="fyp_audit_"))
                 target = tmp_dir
                 source_label = "upload"
                 report_path = None
                 report_exts = {".md", ".txt", ".rst", ".docx", ".pdf"}
+
                 if user_text.startswith(("https://github.com/", "http://github.com/")):
                     url = user_text.split()[0]
                     source_label = url.rstrip("/").split("/")[-1]
@@ -197,16 +199,23 @@ def run_audit(chat: dict, user_text: str, uploaded_files, skip_tests: bool):
                             rp.write_bytes(up.getvalue())
                             report_path = rp
                 elif uploaded_files:
-                    source_label = uploaded_files[0].name
+                    code_files = []
                     for up in uploaded_files:
                         dest_path = tmp_dir / up.name
                         dest_path.write_bytes(up.getvalue())
                         if dest_path.suffix.lower() == ".zip":
+                            extract_dir = tmp_dir / dest_path.stem
                             with zipfile.ZipFile(dest_path, "r") as zf:
-                                zf.extractall(tmp_dir / dest_path.stem)
+                                zf.extractall(extract_dir)
                             dest_path.unlink()
+                            code_files.append(extract_dir)
                         elif dest_path.suffix.lower() in report_exts:
                             report_path = dest_path
+                        else:
+                            code_files.append(dest_path)
+                    source_label = code_files[0].name if code_files else uploaded_files[0].name
+                    if len(code_files) == 1 and code_files[0].is_dir():
+                        target = code_files[0]
                 else:
                     raise ValueError(
                         "Paste a GitHub URL (`https://github.com/...`) or attach a `.zip` / source file."
@@ -215,11 +224,13 @@ def run_audit(chat: dict, user_text: str, uploaded_files, skip_tests: bool):
                 findings, scanned = scanner.scan_target(target, skip_tests=skip_tests)
                 summary = scanner.build_summary(findings, scanned)
                 reply = format_report_markdown(findings, summary, source_label)
+
                 if report_path and report_path.exists():
+                    st.caption(f"Report checked: `{report_path.name}`")
                     ra = report_audit.audit_report_against_code(report_path, target)
-                    extra = [f"\n#### Report vs. Code Check (`{ra['report_file']}`)"]
+                    extra = [f"\n\n#### Report vs. Code Check (`{ra['report_file']}`)"]
                     if ra.get("warning"):
-                        extra.append(f"- ?? {ra['warning']}")
+                        extra.append(f"- ⚠️ {ra['warning']}")
                     else:
                         extra.append(f"- **Claims detected:** {', '.join(ra['matched_claims']) or 'None'}")
                         extra.append(f"- **Mismatches found:** {len(ra['mismatches'])}")
@@ -228,27 +239,31 @@ def run_audit(chat: dict, user_text: str, uploaded_files, skip_tests: bool):
                         for v in ra["viva_questions"]:
                             extra.append(f"  - *Viva Q:* {v['question']} (Listen for: {v['answer']})")
                     reply += "\n".join(extra)
+                elif uploaded_files:
+                    st.caption("No report file (`.md`, `.txt`, `.docx`, `.pdf`) detected in upload.")
+
                 html_report = scanner.build_page(findings, summary)
 
-                st.markdown(reply)
-                st.download_button(
-                    "📄 Download Interactive HTML Report",
-                    data=html_report,
-                    file_name=f"{source_label}_audit_report.html",
-                    mime="text/html",
-                    key=f"dl_{chat['id']}_{len(chat['messages'])}",
-                )
-                chat["messages"].append(
-                    {"role": "assistant", "content": reply, "html": html_report}
-                )
-            except Exception as err:
-                err_msg = f"❌ *Scan error:* {err}"
-                st.error(err_msg)
-                chat["messages"].append(
-                    {"role": "assistant", "content": err_msg, "html": None}
-                )
-            finally:
-                shutil.rmtree(tmp_dir, ignore_errors=True)
+            st.markdown(reply)
+            st.download_button(
+                "📄 Download Interactive HTML Report",
+                data=html_report,
+                file_name=f"{source_label}_audit_report.html",
+                mime="text/html",
+                key=f"dl_{chat['id']}_{len(chat['messages'])}",
+            )
+            chat["messages"].append(
+                {"role": "assistant", "content": reply, "html": html_report}
+            )
+    except Exception as err:
+        err_msg = f"❌ *Scan error:* {err}"
+        st.error(err_msg)
+        chat["messages"].append(
+            {"role": "assistant", "content": err_msg, "html": None}
+        )
+    finally:
+        if "tmp_dir" in locals():
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 # --- App Boot ---
