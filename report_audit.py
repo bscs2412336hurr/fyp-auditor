@@ -1,0 +1,176 @@
+"""report_audit.py - Deterministic Report vs. Code cross-checker (no LLM required)."""
+from __future__ import annotations
+
+import re
+import zipfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any
+
+CLAIM_RULES: list[dict[str, Any]] = [
+    {
+        "id": "JWT_AUTH",
+        "claim": "JWT / token authentication",
+        "report_patterns": [r"\bjwt\b", r"\bjson web token\b", r"\bbearer token\b", r"\boauth\b"],
+        "code_patterns": [r"\bjwt\b", r"\bpyjwt\b", r"\bjsonwebtoken\b", r"\boauth2\b", r"authorization"],
+        "question": "Your report mentions JWT/token auth—which module verifies signatures, expiration, and refresh tokens?",
+        "answer": "Point to token decoding/verification middleware and confirm error handling on expired/invalid tokens.",
+    },
+    {
+        "id": "POSTGRES_DB",
+        "claim": "PostgreSQL database usage",
+        "report_patterns": [r"\bpostgres(?:ql)?\b", r"\bpsycopg\b", r"\basyncpg\b"],
+        "code_patterns": [r"\bpostgres", r"\bpsycopg", r"\basyncpg\b", r"\bDATABASE_URL\b"],
+        "question": "Your report cites PostgreSQL—where are connection pooling, transactions, and rollbacks handled?",
+        "answer": "Identify the DB pool/session layer and explain rollback behavior on failed writes.",
+    },
+    {
+        "id": "DOCKER_DEPLOY",
+        "claim": "Docker / containerized deployment",
+        "report_patterns": [r"\bdocker\b", r"\bcontainer(?:ized|ization)?\b", r"\bdocker-compose\b"],
+        "code_files": {"dockerfile", "docker-compose.yml", "docker-compose.yaml"},
+        "code_patterns": [r"\bFROM\s+\w+", r"\bservices:\b"],
+        "question": "Your report describes containerized deployment—how are secrets and non-root users configured?",
+        "answer": "Show Dockerfile/compose setup, env injection, and privilege boundaries.",
+    },
+    {
+        "id": "UNIT_TESTS",
+        "claim": "Automated unit/integration tests",
+        "report_patterns": [r"\bunit test", r"\bpytest\b", r"\bjest\b", r"\bjunit\b", r"\btest coverage\b"],
+        "code_files_prefix": ("test_", "spec_"),
+        "code_patterns": [r"\bdef test_", r"\bdescribe\(", r"\bit\(", r"@Test\b"],
+        "question": "Your report claims test coverage—which critical failure paths are actually asserted?",
+        "answer": "Name concrete test files and explain what edge cases are still untested.",
+    },
+    {
+        "id": "RATE_LIMIT",
+        "claim": "Rate limiting / abuse protection",
+        "report_patterns": [r"\brate limit", r"\bthrottl", r"\b brute.?force\b"],
+        "code_patterns": [r"rate_limit", r"limiter", r"throttle", r"429"],
+        "question": "Your report claims rate limiting—is it enforced per IP, per user, or only at a reverse proxy?",
+        "answer": "Locate enforcement logic and note bypass risks (e.g., spoofed headers behind proxies).",
+    },
+    {
+        "id": "WEBSOCKETS",
+        "claim": "Real-time WebSockets / streaming",
+        "report_patterns": [r"\bwebsocket", r"\bsocket\.io\b", r"\bweb\s?sockets\b", r"\breal-?time\b"],
+        "code_patterns": [r"websocket", r"socket\.io", r"ws://", r"wss://"],
+        "question": "Your report claims real-time communication—how do you handle reconnects, auth, and backpressure?",
+        "answer": "Show socket lifecycle handlers and explain dropped-connection recovery.",
+    },
+]
+
+
+def extract_report_text(path: Path) -> tuple[str, str]:
+    suffix = path.suffix.lower()
+    if suffix in {".md", ".txt", ".rst"}:
+        return path.read_text(encoding="utf-8", errors="replace"), "text"
+
+    if suffix == ".docx":
+        try:
+            with zipfile.ZipFile(path) as zf:
+                xml_bytes = zf.read("word/document.xml")
+            root = ET.fromstring(xml_bytes)
+            ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+            paras = ["".join(p.itertext()) for p in root.findall(".//w:p", ns)]
+            return "\n".join(t.strip() for t in paras if t.strip()), "docx"
+        except Exception as exc:
+            return "", f"docx_error:{exc}"
+
+    if suffix == ".pdf":
+        try:
+            raw = path.read_bytes()
+            # Lightweight fallback without extra heavy deps; returns empty if compressed/scanned.
+            chunks = re.findall(rb"\(([^()]{4,200})\)", raw)
+            text = " ".join(c.decode("latin-1", errors="ignore") for c in chunks)
+            cleaned = re.sub(r"\s+", " ", text).strip()
+            if len(cleaned) >= 40:
+                return cleaned, "pdf_fallback"
+            return "", "pdf_unreadable_or_scanned"
+        except Exception as exc:
+            return "", f"pdf_error:{exc}"
+
+    return "", "unsupported_format"
+
+
+def _collect_code_corpus(root: Path, max_files: int = 400, max_bytes: int = 2_000_000) -> tuple[set[str], str]:
+    skip_dirs = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
+    exts = {".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".php", ".cs", ".sql", ".yml", ".yaml", ".json", ".toml"}
+    names: set[str] = set()
+    parts: list[str] = []
+    used = 0
+    count = 0
+
+    for p in root.rglob("*"):
+        if not p.is_file() or (set(p.parts) & skip_dirs):
+            continue
+        lower_name = p.name.lower()
+        names.add(lower_name)
+        if p.suffix.lower() not in exts and lower_name not in {"dockerfile"}:
+            continue
+        count += 1
+        if count > max_files:
+            break
+        try:
+            data = p.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        snippet = data[:4000]
+        used += len(snippet)
+        parts.append(f"\n--- {p.name} ---\n{snippet}")
+        if used >= max_bytes:
+            break
+
+    return names, "\n".join(parts)
+
+
+def audit_report_against_code(report_path: Path, code_root: Path) -> dict[str, Any]:
+    text, mode = extract_report_text(report_path)
+    if not text:
+        return {
+            "report_file": report_path.name,
+            "mode": mode,
+            "matched_claims": [],
+            "mismatches": [],
+            "viva_questions": [],
+            "warning": f"Could not extract text from `{report_path.name}` ({mode}). Upload `.md`/`.txt` or export DOCX as text.",
+        }
+
+    lower_text = text.lower()
+    file_names, corpus = _collect_code_corpus(code_root)
+    lower_corpus = corpus.lower()
+
+    matched: list[str] = []
+    mismatches: list[dict[str, str]] = []
+    viva: list[dict[str, str]] = []
+
+    for rule in CLAIM_RULES:
+        claimed = any(re.search(pat, lower_text, re.I) for pat in rule["report_patterns"])
+        if not claimed:
+            continue
+        matched.append(rule["claim"])
+
+        file_hit = any(fn in file_names for fn in rule.get("code_files", set()))
+        prefix_hit = any(
+            fn.startswith(pref) for pref in rule.get("code_files_prefix", ()) for fn in file_names
+        )
+        code_hit = any(re.search(pat, lower_corpus, re.I) for pat in rule.get("code_patterns", []))
+
+        if not (file_hit or prefix_hit or code_hit):
+            mismatches.append(
+                {
+                    "id": rule["id"],
+                    "claim": rule["claim"],
+                    "reason": "Claimed in report, but no matching files/symbols found in scanned code.",
+                }
+            )
+            viva.append({"question": rule["question"], "answer": rule["answer"]})
+
+    return {
+        "report_file": report_path.name,
+        "mode": mode,
+        "matched_claims": matched,
+        "mismatches": mismatches,
+        "viva_questions": viva,
+        "warning": None,
+    }

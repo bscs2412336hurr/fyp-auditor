@@ -8,7 +8,8 @@ from datetime import datetime
 from pathlib import Path
 
 import streamlit as st
-import scanner  # Reuses your existing rules, AST check, summary, and HTML builder
+import scanner
+import report_audit  # Deterministic Report vs. Code claim checker  # Reuses your existing rules, AST check, summary, and HTML builder
 
 st.set_page_config(
     page_title="FYP Code Auditor",
@@ -184,10 +185,17 @@ def run_audit(chat: dict, user_text: str, uploaded_files, skip_tests: bool):
             try:
                 target = tmp_dir
                 source_label = "upload"
+                report_path = None
+                report_exts = {".md", ".txt", ".rst", ".docx", ".pdf"}
                 if user_text.startswith(("https://github.com/", "http://github.com/")):
                     url = user_text.split()[0]
                     source_label = url.rstrip("/").split("/")[-1]
                     target = clone_github_repo(url, tmp_dir)
+                    for up in uploaded_files:
+                        if Path(up.name).suffix.lower() in report_exts:
+                            rp = tmp_dir / up.name
+                            rp.write_bytes(up.getvalue())
+                            report_path = rp
                 elif uploaded_files:
                     source_label = uploaded_files[0].name
                     for up in uploaded_files:
@@ -197,6 +205,8 @@ def run_audit(chat: dict, user_text: str, uploaded_files, skip_tests: bool):
                             with zipfile.ZipFile(dest_path, "r") as zf:
                                 zf.extractall(tmp_dir / dest_path.stem)
                             dest_path.unlink()
+                        elif dest_path.suffix.lower() in report_exts:
+                            report_path = dest_path
                 else:
                     raise ValueError(
                         "Paste a GitHub URL (`https://github.com/...`) or attach a `.zip` / source file."
@@ -205,6 +215,19 @@ def run_audit(chat: dict, user_text: str, uploaded_files, skip_tests: bool):
                 findings, scanned = scanner.scan_target(target, skip_tests=skip_tests)
                 summary = scanner.build_summary(findings, scanned)
                 reply = format_report_markdown(findings, summary, source_label)
+                if report_path and report_path.exists():
+                    ra = report_audit.audit_report_against_code(report_path, target)
+                    extra = [f"\n#### Report vs. Code Check (`{ra['report_file']}`)"]
+                    if ra.get("warning"):
+                        extra.append(f"- ?? {ra['warning']}")
+                    else:
+                        extra.append(f"- **Claims detected:** {', '.join(ra['matched_claims']) or 'None'}")
+                        extra.append(f"- **Mismatches found:** {len(ra['mismatches'])}")
+                        for m in ra["mismatches"]:
+                            extra.append(f"  - **{m['claim']}:** {m['reason']}")
+                        for v in ra["viva_questions"]:
+                            extra.append(f"  - *Viva Q:* {v['question']} (Listen for: {v['answer']})")
+                    reply += "\n".join(extra)
                 html_report = scanner.build_page(findings, summary)
 
                 st.markdown(reply)
